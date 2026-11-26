@@ -6,17 +6,19 @@
 //   packages/tsprocess/lib/functions.cc
 //   packages/tsprocess/src/process.ts
 // Copyright (C) 2023-2026 Mikhail Babynichev and contributors.
-// Modified in October 2026: ported from C++/TypeScript to Rust.
+// Modified in October-November 2026: ported from C++/TypeScript to Rust.
 
 //! Cross-platform access to another process's memory.
 //!
-//! osu! stable is a 32-bit process (natively on Windows, under Wine on Linux),
-//! so pointers are 4 bytes wide.
+//! [`Process`] reads raw bytes and numbers. Pointers and strings depend on the
+//! game's runtime and are read through the traits in [`dotnet`].
 
 use std::path::PathBuf;
 
 use crate::pattern::Pattern;
 use crate::{Error, Result};
+
+pub(crate) mod dotnet;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -119,39 +121,6 @@ impl Process {
         let mut buf = vec![0u8; count * 4];
         self.read_into(address, &mut buf)?;
         Ok(buf.as_chunks::<4>().0.iter().map(|&c| f32::from_le_bytes(c)).collect())
-    }
-
-    /// Reads a 32-bit pointer.
-    pub fn read_ptr(&self, address: u64) -> Result<u64> {
-        self.read_u32(address).map(u64::from)
-    }
-
-    /// `[[address]]`: reads the pointer, then the value it points to.
-    pub fn read_ptr_ptr(&self, address: u64) -> Result<u64> {
-        self.read_ptr(self.read_ptr(address)?)
-    }
-
-    /// Reads a 32-bit .NET `System.String`: length at `+0x4`, UTF-16 data at `+0x8`.
-    pub fn read_cs_string(&self, address: u64) -> Result<String> {
-        if address == 0 {
-            return Ok(String::new());
-        }
-
-        let len = self.read_i32(address + 0x4)?;
-        if len <= 0 || len >= 4096 {
-            return Ok(String::new());
-        }
-
-        let mut buf = vec![0u8; len as usize * 2];
-        self.read_into(address + 0x8, &mut buf)?;
-
-        let units: Vec<u16> = buf.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).collect();
-        Ok(String::from_utf16_lossy(&units))
-    }
-
-    /// Reads the pointer at `address`, then the string it points to.
-    pub fn read_cs_string_ptr(&self, address: u64) -> Result<String> {
-        self.read_cs_string(self.read_ptr(address)?)
     }
 
     /// Committed memory regions that are readable and writable.

@@ -7,13 +7,26 @@
 // Modified in October-November 2026: ported from TypeScript to Rust; patterns
 // are resolved lazily instead of all being required up front.
 
-//! osu! stable memory signatures and the addresses resolved from them.
+//! osu! stable: memory signatures, the addresses resolved from them, and the
+//! readers of each piece of data.
+
+pub(crate) mod audio;
+pub(crate) mod beatmap;
+pub(crate) mod gameplay;
+pub(crate) mod leaderboard;
+pub(crate) mod paths;
+pub(crate) mod result_screen;
+pub(crate) mod settings;
+pub(crate) mod state;
+pub(crate) mod tourney;
+pub(crate) mod user;
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::pattern::Pattern;
 use crate::process::Process;
+use crate::process::dotnet::DotNet32;
 use crate::{Error, Result};
 
 /// A memory signature. The discriminant indexes [`PATTERNS`].
@@ -177,4 +190,3 @@ pub(crate) fn ruleset(p: &Process, a: &Addresses) -> Result<u64> {
 pub(crate) fn read_mods(p: &Process, mods_object: u64) -> Result<u32> {
     Ok(p.read_u32(mods_object + 0xc)? ^ p.read_u32(mods_object + 0x8)?)
 }
-

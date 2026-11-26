@@ -7,31 +7,8 @@
 // Copyright (C) 2023-2026 Mikhail Babynichev and contributors.
 // Modified in November 2026: ported from TypeScript to Rust.
 
-use crate::process::Process;
-use crate::stable::{self, Addresses};
-use crate::state::is_on;
-use crate::{GameState, Result};
-
 /// Number of spectrum bands [`OsuReader::audio_spectrum`](crate::OsuReader::audio_spectrum) returns.
 pub const SPECTRUM_BANDS: usize = 40;
-
-pub(crate) fn read_spectrum(p: &Process, a: &Addresses) -> Result<Option<[f32; SPECTRUM_BANDS]>> {
-    // Only the main menu's object has the spectrum at this offset.
-    if !is_on(p, a, GameState::Menu)? {
-        return Ok(None);
-    }
-    let ruleset = stable::ruleset(p, a)?;
-    if ruleset == 0 {
-        return Ok(None);
-    }
-    // [[Ruleset + 0x44] + 0x10]: float array with the FFT of the music.
-    let array = p.read_ptr(p.read_ptr(ruleset + 0x44)? + 0x10)?;
-    if array == 0 || p.read_i32(array + 0x4)? < SPECTRUM_BANDS as i32 {
-        return Ok(None);
-    }
-    let values = p.read_f32_slice(array + 0x8, SPECTRUM_BANDS)?;
-    Ok(values.try_into().ok())
-}
 
 /// Smoothed "bass density" of the music, as tosu computes it for overlays
 /// that pulse with the beat.

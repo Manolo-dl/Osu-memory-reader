@@ -18,9 +18,9 @@ pub const SPECTRUM_BANDS: usize = 40;
 /// steady rate (tosu reads it every 100 ms or so):
 ///
 /// ```no_run
-/// use osu_memory_reader::{BassDensity, OsuReader};
+/// use osu_memory_reader::{BassDensity, Clients, OsuReader};
 ///
-/// let reader = OsuReader::attach()?;
+/// let reader = OsuReader::attach(Clients::ALL)?;
 /// let mut bass = BassDensity::new();
 /// if let Some(spectrum) = reader.audio_spectrum()? {
 ///     println!("density {:.2}", bass.update(&spectrum));

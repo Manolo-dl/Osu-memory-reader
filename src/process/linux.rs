@@ -5,8 +5,8 @@
 //   packages/tsprocess/lib/memory/memory_linux.cc
 //   packages/tsprocess/src/process.ts
 // Copyright (C) 2023-2026 Mikhail Babynichev and contributors.
-// Modified in October 2026: ported from C++/TypeScript to Rust; added Wine
-// drive translation for paths.
+// Modified in October-November 2026: ported from C++/TypeScript to Rust; added
+// Wine drive translation for paths and lazer detection.
 
 //! Linux backend: `/proc` and `process_vm_readv`.
 
@@ -17,6 +17,7 @@ use std::io;
 use std::path::PathBuf;
 
 use super::Region;
+use crate::Client;
 
 #[repr(C)]
 struct IoVec {
@@ -35,13 +36,14 @@ unsafe extern "C" {
     ) -> isize;
 }
 
-/// Finds processes whose `/proc/<pid>/comm` contains one of the names.
-pub fn find(names: &[&str]) -> Vec<u32> {
+/// Finds osu! processes: Wine shows stable as `osu!.exe`, and lazer runs
+/// natively as `osu!`.
+pub fn find_osu() -> Vec<(u32, Client)> {
     let Ok(entries) = fs::read_dir("/proc") else {
         return Vec::new();
     };
 
-    let mut pids = Vec::new();
+    let mut found = Vec::new();
     for entry in entries.flatten() {
         let Some(pid) = entry.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else {
             continue;
@@ -49,11 +51,30 @@ pub fn find(names: &[&str]) -> Vec<u32> {
         let Ok(comm) = fs::read_to_string(format!("/proc/{pid}/comm")) else {
             continue;
         };
-        if names.iter().any(|name| comm.contains(name)) {
-            pids.push(pid);
+        if matches!(comm.trim_end(), "osu!.exe" | "osu!") {
+            found.push((pid, client_of(pid, comm.trim_end())));
         }
     }
-    pids
+    found
+}
+
+/// Which client `pid` runs. lazer is a .NET (CoreCLR) program and stable a
+/// .NET Framework one, so the runtime mapped in memory tells them apart even
+/// when the name doesn't: tosu reports stable tournament clients named `osu!`
+/// under Wine. If the memory map can't be read, falls back to the name.
+fn client_of(pid: u32, comm: &str) -> Client {
+    match fs::read_to_string(format!("/proc/{pid}/maps")) {
+        Ok(maps) if maps.contains("coreclr") => Client::Lazer,
+        Ok(_) => Client::Stable,
+        Err(_) if comm == "osu!" => Client::Lazer,
+        Err(_) => Client::Stable,
+    }
+}
+
+/// The client `pid` runs, or `None` if it isn't running.
+pub fn client(pid: u32) -> Option<Client> {
+    let comm = fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    Some(client_of(pid, comm.trim_end()))
 }
 
 /// On Linux there is nothing to open; the pid is enough.

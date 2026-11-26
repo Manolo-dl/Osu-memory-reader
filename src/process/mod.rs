@@ -16,7 +16,7 @@
 use std::path::PathBuf;
 
 use crate::pattern::Pattern;
-use crate::{Error, Result};
+use crate::{Client, Error, Result};
 
 pub(crate) mod dotnet;
 
@@ -42,9 +42,14 @@ pub struct Process {
 }
 
 impl Process {
-    /// Returns the ids of the processes whose executable matches one of `names`.
-    pub fn find(names: &[&str]) -> Vec<u32> {
-        sys::find(names)
+    /// Running osu! processes, with the client each one runs.
+    pub fn find_osu() -> Vec<(u32, Client)> {
+        sys::find_osu()
+    }
+
+    /// The client process `pid` runs, or `None` if it can't be queried.
+    pub fn client(pid: u32) -> Option<Client> {
+        sys::client(pid)
     }
 
     pub fn open(pid: u32) -> Result<Self> {

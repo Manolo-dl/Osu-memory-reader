@@ -12,6 +12,11 @@ keywords = ["osu", "memory", "reader", "gamedev"]
 categories = ["games", "os"]
 
 [features]
+default = ["stable", "lazer"]
+## Reads osu! stable.
+stable = []
+## Reads osu! lazer.
+lazer = []
 ## Derives `Serialize`/`Deserialize` on the public data types (camelCase fields).
 serde = ["dep:serde"]
 ## Star rating, BPM, original mode and key count from the `.osu` file (pulls in rosu-pp).

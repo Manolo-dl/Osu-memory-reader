@@ -4,7 +4,8 @@
 // Based on tosu v4.26.3 (https://github.com/tosuapp/tosu):
 //   packages/tsprocess/lib/memory/memory_windows.cc
 // Copyright (C) 2023-2026 Mikhail Babynichev and contributors.
-// Modified in October 2026: ported from C++ to Rust.
+// Modified in October-November 2026: ported from C++ to Rust; added lazer
+// detection.
 
 //! Windows backend: Toolhelp snapshots, `ReadProcessMemory` and `VirtualQueryEx`.
 
@@ -22,18 +23,21 @@ use windows_sys::Win32::System::Memory::{
     MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READWRITE, PAGE_GUARD, PAGE_READWRITE, VirtualQueryEx,
 };
 use windows_sys::Win32::System::Threading::{
-    GetExitCodeProcess, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_INFORMATION, PROCESS_VM_READ,
-    QueryFullProcessImageNameW,
+    GetExitCodeProcess, IsWow64Process, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_INFORMATION,
+    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_VM_READ, QueryFullProcessImageNameW,
 };
 
-/// Finds processes whose executable name matches one of the names (case-insensitive).
-pub fn find(names: &[&str]) -> Vec<u32> {
-    let mut pids = Vec::new();
+use crate::Client;
+
+/// Finds osu! processes. Both clients are `osu!.exe`; lazer can also be
+/// `osulazer.exe`.
+pub fn find_osu() -> Vec<(u32, Client)> {
+    let mut found = Vec::new();
 
     unsafe {
         let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snapshot == INVALID_HANDLE_VALUE {
-            return pids;
+            return found;
         }
 
         let mut entry: PROCESSENTRY32W = zeroed();
@@ -43,8 +47,11 @@ pub fn find(names: &[&str]) -> Vec<u32> {
             loop {
                 let len = entry.szExeFile.iter().position(|&c| c == 0).unwrap_or(entry.szExeFile.len());
                 let exe = String::from_utf16_lossy(&entry.szExeFile[..len]);
-                if names.iter().any(|name| exe.eq_ignore_ascii_case(name)) {
-                    pids.push(entry.th32ProcessID);
+                let pid = entry.th32ProcessID;
+                if exe.eq_ignore_ascii_case("osu!.exe") {
+                    found.push((pid, client_by_bitness(pid)));
+                } else if exe.eq_ignore_ascii_case("osulazer.exe") {
+                    found.push((pid, Client::Lazer));
                 }
 
                 if Process32NextW(snapshot, &mut entry) == 0 {
@@ -56,7 +63,32 @@ pub fn find(names: &[&str]) -> Vec<u32> {
         CloseHandle(snapshot);
     }
 
-    pids
+    found
+}
+
+/// The client `pid` runs, or `None` if it can't be opened.
+pub fn client(pid: u32) -> Option<Client> {
+    is_wow64(pid).map(|wow64| if wow64 { Client::Stable } else { Client::Lazer })
+}
+
+/// stable is a 32-bit program, so it runs under WoW64 (also on ARM64, where
+/// x86 programs are emulated); lazer is native 64-bit. As in tosu, a process
+/// that can't be queried is taken as stable.
+fn client_by_bitness(pid: u32) -> Client {
+    client(pid).unwrap_or(Client::Stable)
+}
+
+fn is_wow64(pid: u32) -> Option<bool> {
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut wow64 = 0;
+        let ok = IsWow64Process(handle, &mut wow64);
+        CloseHandle(handle);
+        (ok != 0).then_some(wow64 != 0)
+    }
 }
 
 pub struct Handle(HANDLE);

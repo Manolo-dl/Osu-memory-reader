@@ -66,9 +66,9 @@ pub struct BeatmapAttributes {
 /// # Example
 ///
 /// ```no_run
-/// use osu_memory_reader::{OsuReader, attributes};
+/// use osu_memory_reader::{Clients, OsuReader, attributes};
 ///
-/// let reader = OsuReader::attach()?;
+/// let reader = OsuReader::attach(Clients::ALL)?;
 /// if let Some(beatmap) = reader.beatmap()? {
 ///     let paths = reader.beatmap_paths(&beatmap)?;
 ///     let attrs = attributes(&paths, beatmap.mode)?;

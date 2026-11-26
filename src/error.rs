@@ -5,11 +5,13 @@ use std::fmt;
 use std::io;
 use std::path::PathBuf;
 
+use crate::Client;
+
 /// Errors returned by [`OsuReader`](crate::OsuReader).
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
-    /// No `osu!.exe` process is running.
+    /// No osu! process of the requested clients is running.
     ProcessNotFound,
 
     /// The process exists but could not be opened for reading.
@@ -63,6 +65,16 @@ pub enum Error {
     /// or the `OSU_PATH` environment variable.
     GameFolderNotFound,
 
+    /// The data can't be read from this client: it doesn't exist there (for
+    /// example, tournament data in lazer), this crate doesn't read it from
+    /// that client yet, or the client's cargo feature is off.
+    Unsupported {
+        /// Client attached to.
+        client: Client,
+        /// What was requested.
+        what: &'static str,
+    },
+
     /// The `.osu` file doesn't exist or couldn't be parsed. Only returned by
     /// `attributes` (`difficulty` feature).
     Parse {
@@ -84,6 +96,7 @@ impl fmt::Display for Error {
                 write!(f, "could not read {size} bytes at {address:#x}: {source}")
             }
             Self::Inconsistent { what } => write!(f, "the {what} changed in memory while it was being read"),
+            Self::Unsupported { client, what } => write!(f, "`{what}` can't be read from osu! {client}"),
             Self::GameFolderNotFound => write!(f, "could not determine the osu! installation folder"),
             Self::Parse { path, source } => write!(f, "could not parse {}: {source}", path.display()),
         }

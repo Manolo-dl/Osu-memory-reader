@@ -6,6 +6,7 @@
 //! ```sh
 //! cargo run --release --example watch
 //! cargo run --release --example watch -- --once
+//! cargo run --release --example watch -- --lazer       # only lazer (or --stable)
 //! cargo run --release --example watch --features difficulty  # also stars, BPM, keys
 //! ```
 
@@ -13,16 +14,17 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::Duration;
 
-use osu_memory_reader::{Beatmap, BeatmapPaths, Error, OsuReader};
+use osu_memory_reader::{Beatmap, BeatmapPaths, Clients, Error, OsuReader};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 const RETRY_INTERVAL: Duration = Duration::from_secs(2);
 
 fn main() {
     let once = std::env::args().any(|a| a == "--once");
+    let clients = clients_from_args();
 
     loop {
-        let reader = attach();
+        let reader = attach(clients);
         watch(&reader, once);
         if once {
             return;
@@ -31,12 +33,25 @@ fn main() {
     }
 }
 
+/// `--stable` and `--lazer` pick the clients; neither means both.
+fn clients_from_args() -> Clients {
+    let mut clients = Clients::NONE;
+    for arg in std::env::args() {
+        match arg.as_str() {
+            "--stable" => clients |= Clients::STABLE,
+            "--lazer" => clients |= Clients::LAZER,
+            _ => {}
+        }
+    }
+    if clients.is_empty() { Clients::ALL } else { clients }
+}
+
 /// Retries until osu! is running and its memory has been scanned.
-fn attach() -> OsuReader {
+fn attach(clients: Clients) -> OsuReader {
     loop {
-        match OsuReader::attach() {
+        match OsuReader::attach(clients) {
             Ok(reader) => {
-                eprintln!("attached to osu! (pid {})", reader.pid());
+                eprintln!("attached to osu! {} (pid {})", reader.client(), reader.pid());
                 return reader;
             }
             Err(Error::ProcessNotFound) => eprintln!("waiting for osu!..."),

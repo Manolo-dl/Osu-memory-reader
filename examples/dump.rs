@@ -4,13 +4,14 @@
 //! Calls every reader method once and prints the result and how long it took.
 //!
 //! ```sh
-//! cargo run --release --example dump
+//! cargo run --release --example dump             # stable or lazer, whichever runs
+//! cargo run --release --example dump -- --lazer  # only lazer (or --stable)
 //! ```
 
 use std::fmt::Debug;
 use std::time::Instant;
 
-use osu_memory_reader::{BassDensity, OsuReader, unstable_rate};
+use osu_memory_reader::{BassDensity, Clients, OsuReader, unstable_rate};
 
 fn show<T: Debug>(name: &str, read: impl FnOnce() -> osu_memory_reader::Result<T>) -> Option<T> {
     let start = Instant::now();
@@ -23,20 +24,32 @@ fn show<T: Debug>(name: &str, read: impl FnOnce() -> osu_memory_reader::Result<T
     result.ok()
 }
 
+/// `--stable` and `--lazer` pick the clients; neither means both.
+fn clients_from_args() -> Clients {
+    let mut clients = Clients::NONE;
+    for arg in std::env::args() {
+        match arg.as_str() {
+            "--stable" => clients |= Clients::STABLE,
+            "--lazer" => clients |= Clients::LAZER,
+            _ => {}
+        }
+    }
+    if clients.is_empty() { Clients::ALL } else { clients }
+}
+
 fn main() {
     let start = Instant::now();
-    let reader = match OsuReader::attach() {
+    let reader = match OsuReader::attach(clients_from_args()) {
         Ok(reader) => reader,
         Err(e) => {
             eprintln!("{e}");
             std::process::exit(1);
         }
     };
-    println!("attached to pid {} in {:.1?}\n", reader.pid(), start.elapsed());
+    println!("attached to osu! {} (pid {}) in {:.1?}\n", reader.client(), reader.pid(), start.elapsed());
 
     show("status", || reader.status());
     show("play_time", || reader.play_time());
-    show("game_time", || reader.game_time());
     if let Some(mods) = show("menu_mods", || reader.menu_mods()) {
         println!("  -> {}", if mods.is_empty() { "NM".to_string() } else { mods.to_string() });
     }
@@ -44,7 +57,6 @@ fn main() {
     show("is_interface_visible", || reader.is_interface_visible());
     show("is_watching_replay", || reader.is_watching_replay());
     show("is_replay_ui_hidden", || reader.is_replay_ui_hidden());
-    show("skin_folder", || reader.skin_folder());
     show("songs_folder", || reader.songs_folder());
     show("beatmap", || reader.beatmap());
     show("audio_length", || reader.audio_length());
@@ -71,7 +83,13 @@ fn main() {
     show("result_screen", || reader.result_screen());
     show("settings", || reader.settings());
     show("mania_scroll_speed", || reader.mania_scroll_speed());
-    show("tourney", || reader.tourney());
-    show("tourney_chat", || reader.tourney_chat());
-    show("spectating_user", || reader.spectating_user());
+
+    #[cfg(feature = "stable")]
+    if let Some(stable) = reader.as_stable() {
+        show("game_time", || stable.game_time());
+        show("skin_folder", || stable.skin_folder());
+        show("tourney", || stable.tourney());
+        show("tourney_chat", || stable.tourney_chat());
+        show("spectating_user", || stable.spectating_user());
+    }
 }

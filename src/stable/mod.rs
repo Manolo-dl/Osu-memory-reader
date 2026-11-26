@@ -15,11 +15,14 @@ pub(crate) mod beatmap;
 pub(crate) mod gameplay;
 pub(crate) mod leaderboard;
 pub(crate) mod paths;
+mod reader;
 pub(crate) mod result_screen;
 pub(crate) mod settings;
 pub(crate) mod state;
 pub(crate) mod tourney;
 pub(crate) mod user;
+
+pub use reader::StableReader;
 
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -98,7 +101,7 @@ const PATTERNS: [SigInfo; 18] = [
     },
 ];
 
-/// Signatures [`OsuReader::attach`](crate::OsuReader::attach) requires, as in
+/// Signatures [`StableReader::attach`] requires, as in
 /// version 0.1.
 const REQUIRED: [Sig; 2] = [Sig::Base, Sig::SettingsClass];
 

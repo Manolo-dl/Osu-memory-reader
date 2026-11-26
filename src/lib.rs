@@ -12,9 +12,9 @@
 //! # Example
 //!
 //! ```no_run
-//! use osu_memory_reader::{GameState, OsuReader};
+//! use osu_memory_reader::{Clients, GameState, OsuReader};
 //!
-//! let reader = OsuReader::attach()?;
+//! let reader = OsuReader::attach(Clients::ALL)?;
 //!
 //! if let Some(beatmap) = reader.beatmap()? {
 //!     println!("{} - {} [{}]", beatmap.artist, beatmap.title, beatmap.difficulty);
@@ -31,6 +31,21 @@
 //! # Ok::<(), osu_memory_reader::Error>(())
 //! ```
 //!
+//! # Clients
+//!
+//! [`OsuReader::attach`] takes the [`Clients`] to look for:
+//! [`Clients::STABLE`], [`Clients::LAZER`] or [`Clients::ALL`]. The reader is
+//! an enum of a [`StableReader`] or a [`LazerReader`]; the methods below work
+//! on both, and the few that only one client has are on its own reader. To
+//! read both clients at the same time, attach to each process returned by
+//! [`OsuReader::find`].
+//!
+//! Each client has a cargo feature, `stable` and `lazer`, both on by default;
+//! turning one off leaves its code out of the build.
+//!
+//! osu! lazer support is in progress: [`LazerReader`] attaches, and its data
+//! methods return [`Error::Unsupported`] until they are implemented.
+//!
 //! # What can be read
 //!
 //! Every piece of data has its own method on [`OsuReader`], which reads only
@@ -39,7 +54,7 @@
 //! | Method | Data | Available |
 //! |---|---|---|
 //! | [`status`](OsuReader::status) | Current screen ([`GameState`]) | Always |
-//! | [`play_time`](OsuReader::play_time), [`game_time`](OsuReader::game_time) | Song position, game clock | Always |
+//! | [`play_time`](OsuReader::play_time), [`StableReader::game_time`] | Song position, game clock (stable only) | Always |
 //! | [`menu_mods`](OsuReader::menu_mods) | Mods selected in song select | Always |
 //! | [`beatmap`](OsuReader::beatmap), [`beatmap_paths`](OsuReader::beatmap_paths) | Selected beatmap and its files | A beatmap is loaded |
 //! | [`audio_length`](OsuReader::audio_length) | Song length | A song is loaded |
@@ -50,9 +65,9 @@
 //! | [`leaderboard`](OsuReader::leaderboard) | In-game leaderboard | [`GameState::Play`] |
 //! | [`result_screen`](OsuReader::result_screen) | The finished score | [`GameState::ResultScreen`] |
 //! | [`settings`](OsuReader::settings), [`mania_scroll_speed`](OsuReader::mania_scroll_speed) | Settings and keybinds | Always |
-//! | [`skin_folder`](OsuReader::skin_folder), [`chat_status`](OsuReader::chat_status), [`is_interface_visible`](OsuReader::is_interface_visible), [`is_watching_replay`](OsuReader::is_watching_replay) | UI state | Always |
-//! | [`tourney`](OsuReader::tourney), [`tourney_chat`](OsuReader::tourney_chat) | Tournament manager | [`GameState::Tourney`] (manager client) |
-//! | [`spectating_user`](OsuReader::spectating_user) | Watched player | Tournament spectator clients |
+//! | [`StableReader::skin_folder`], [`chat_status`](OsuReader::chat_status), [`is_interface_visible`](OsuReader::is_interface_visible), [`is_watching_replay`](OsuReader::is_watching_replay) | UI state | Always |
+//! | [`StableReader::tourney`], [`StableReader::tourney_chat`] | Tournament manager (stable only) | [`GameState::Tourney`] (manager client) |
+//! | [`StableReader::spectating_user`] | Watched player (stable only) | Tournament spectator clients |
 //!
 //! Methods tied to a screen check [`status`](OsuReader::status) themselves
 //! and return `Ok(None)` when the game isn't on it: the game reuses those
@@ -104,334 +119,63 @@
 //!   original mode and key count. Off by default to keep the reader light.
 
 #![warn(missing_docs)]
+// TODO: remove once the lazer reader reads memory; until then a lazer-only
+// build leaves the memory-reading code unused.
+#![cfg_attr(not(feature = "stable"), allow(dead_code))]
+
+#[cfg(not(any(feature = "stable", feature = "lazer")))]
+compile_error!("enable at least one of the `stable` and `lazer` features");
 
 mod macros;
 
 mod audio;
 mod beatmap;
+mod client;
 mod country;
 #[cfg(feature = "difficulty")]
 mod difficulty;
 mod error;
 mod gameplay;
+#[cfg(feature = "lazer")]
+mod lazer;
 mod leaderboard;
 mod mods;
 mod paths;
 mod pattern;
 mod process;
+mod reader;
 mod result_screen;
 mod settings;
+#[cfg(feature = "stable")]
 mod stable;
 mod state;
 mod tourney;
 mod user;
 
-use std::env;
-use std::path::PathBuf;
-
 pub use audio::{BassDensity, SPECTRUM_BANDS};
 pub use beatmap::{Beatmap, RankedStatus, Ruleset};
+pub use client::{Client, Clients, GameProcess};
 #[cfg(feature = "difficulty")]
 pub use difficulty::{BeatmapAttributes, Bpm, attributes, attributes_from_path};
 pub use error::{Error, Result};
 pub use gameplay::{Gameplay, Grade, Hits, KeyOverlay, KeyState, unstable_rate};
+#[cfg(feature = "lazer")]
+pub use lazer::LazerReader;
 pub use leaderboard::{Leaderboard, LeaderboardEntry};
 pub use mods::Mods;
 pub use paths::BeatmapPaths;
+pub use reader::OsuReader;
 pub use result_screen::ResultScreen;
 pub use settings::{
     AudioSettings, BackgroundSettings, ClientSettings, CursorSettings, GroupType, Keybinds, LeaderboardType,
     ManiaSettings, MouseSettings, ProgressBarType, ReleaseStream, ResolutionSettings, ScoreMeterSettings,
     ScoreMeterType, Settings, SkinSettings, SortType, VirtualKey,
 };
+#[cfg(feature = "stable")]
+pub use stable::StableReader;
 pub use state::{ChatStatus, GameState};
 pub use tourney::{ChatMessage, Tourney, TourneyTeam, TourneyUser};
 pub use user::{BanchoStatus, LoginStatus, User};
-
-use process::Process;
-use stable::Addresses;
-
-/// Executable name of osu! stable.
-pub const PROCESS_NAME: &str = "osu!.exe";
-
-/// A connection to a running osu! stable process.
-///
-/// Created with [`attach`](Self::attach). It stays valid while the game runs;
-/// once [`is_running`](Self::is_running) returns `false`, drop it and attach
-/// again when the game is back.
-pub struct OsuReader {
-    pid: u32,
-    process: Process,
-    addresses: Addresses,
-    game_folder: Option<PathBuf>,
-}
-
-impl OsuReader {
-    /// Ids of the running osu! stable processes. A tournament has one per
-    /// client (the manager and each spectator).
-    pub fn find_processes() -> Vec<u32> {
-        Process::find(&[PROCESS_NAME])
-    }
-
-    /// Attaches to the first osu! stable process found.
-    ///
-    /// This scans the game memory, which takes a moment (typically well under
-    /// a second), so call it once and keep the reader.
-    ///
-    /// # Errors
-    ///
-    /// - [`Error::ProcessNotFound`] if osu! is not running.
-    /// - [`Error::PatternNotFound`] if the game is still loading; retry later.
-    /// - [`Error::OpenProcess`] or [`Error::ReadMemory`] if the process can't
-    ///   be read, usually because of permissions.
-    pub fn attach() -> Result<Self> {
-        let pid = *Self::find_processes().first().ok_or(Error::ProcessNotFound)?;
-        Self::attach_pid(pid)
-    }
-
-    /// Attaches to a specific process, e.g. one of [`find_processes`](Self::find_processes).
-    ///
-    /// # Errors
-    ///
-    /// Same as [`attach`](Self::attach), except [`Error::ProcessNotFound`].
-    pub fn attach_pid(pid: u32) -> Result<Self> {
-        let process = Process::open(pid)?;
-        let addresses = Addresses::scan(&process)?;
-        Ok(Self { pid, process, addresses, game_folder: None })
-    }
-
-    /// Id of the attached process.
-    pub fn pid(&self) -> u32 {
-        self.pid
-    }
-
-    /// Whether the attached process is still running.
-    pub fn is_running(&self) -> bool {
-        self.process.is_alive()
-    }
-
-    // --- Game state ---
-
-    /// Screen the game is on.
-    pub fn status(&self) -> Result<GameState> {
-        stable::state::status(&self.process, &self.addresses)
-    }
-
-    /// Position of the song in milliseconds. Negative during the lead-in.
-    pub fn play_time(&self) -> Result<i32> {
-        stable::state::play_time(&self.process, &self.addresses)
-    }
-
-    /// The game's internal clock in milliseconds.
-    pub fn game_time(&self) -> Result<i32> {
-        stable::state::game_time(&self.process, &self.addresses)
-    }
-
-    /// Mods selected in song select. During a play, use
-    /// [`Gameplay::mods`] instead: it also reflects multiplayer and replays.
-    pub fn menu_mods(&self) -> Result<Mods> {
-        stable::state::menu_mods(&self.process, &self.addresses)
-    }
-
-    /// Visibility of the chat.
-    pub fn chat_status(&self) -> Result<ChatStatus> {
-        stable::state::chat_status(&self.process, &self.addresses)
-    }
-
-    /// Whether the gameplay interface is shown (toggled with Shift+Tab).
-    pub fn is_interface_visible(&self) -> Result<bool> {
-        stable::state::is_interface_visible(&self.process, &self.addresses)
-    }
-
-    /// Whether the play on screen is a replay.
-    pub fn is_watching_replay(&self) -> Result<bool> {
-        stable::state::is_watching_replay(&self.process, &self.addresses)
-    }
-
-    /// Whether the replay interface is hidden. Always `false` outside replays.
-    pub fn is_replay_ui_hidden(&self) -> Result<bool> {
-        stable::state::is_replay_ui_hidden(&self.process, &self.addresses)
-    }
-
-    /// Folder name of the skin in use, inside the game's `Skins` folder.
-    pub fn skin_folder(&self) -> Result<String> {
-        stable::state::skin_folder(&self.process, &self.addresses)
-    }
-
-    // --- Beatmap ---
-
-    /// The beatmap currently selected, or `None` if the game hasn't loaded one yet.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::ReadMemory`] if the memory couldn't be read, or
-    /// [`Error::Inconsistent`] if the game was moving the beatmap in memory
-    /// and what was read is not valid. Both happen for a moment while the game
-    /// changes beatmaps or screens; read again.
-    pub fn beatmap(&self) -> Result<Option<Beatmap>> {
-        stable::beatmap::read(&self.process, &self.addresses)
-    }
-
-    /// osu! installation folder.
-    ///
-    /// In order of priority: the folder set with
-    /// [`set_game_folder`](Self::set_game_folder), the `OSU_PATH`
-    /// environment variable, and automatic detection (the executable's folder
-    /// on Windows; the process working directory or osu-winello's `osupath`
-    /// on Linux).
-    pub fn game_folder(&self) -> Option<PathBuf> {
-        self.game_folder
-            .clone()
-            .or_else(|| env::var_os("OSU_PATH").map(PathBuf::from))
-            .or_else(|| self.process.game_folder())
-    }
-
-    /// Overrides the detected osu! installation folder.
-    pub fn set_game_folder(&mut self, folder: impl Into<PathBuf>) {
-        self.game_folder = Some(folder.into());
-    }
-
-    /// Full path of the songs folder (`BeatmapDirectory` in the settings).
-    ///
-    /// # Errors
-    ///
-    /// - [`Error::GameFolderNotFound`] if the game folder can't be determined.
-    /// - [`Error::ReadMemory`] if the settings couldn't be read.
-    pub fn songs_folder(&self) -> Result<PathBuf> {
-        let game = self.game_folder().ok_or(Error::GameFolderNotFound)?;
-        let songs = stable::state::songs_folder(&self.process, &self.addresses)?;
-        Ok(stable::paths::songs_folder(&self.process, &game, &songs))
-    }
-
-    /// Full paths on disk of `beatmap`'s files and folders.
-    ///
-    /// The songs folder is read from the game settings each time, so changes
-    /// to `BeatmapDirectory` are picked up. Under Wine, Windows paths such as
-    /// `D:\Songs` are translated through the prefix's drive mappings.
-    ///
-    /// # Errors
-    ///
-    /// - [`Error::GameFolderNotFound`] if the game folder can't be determined.
-    /// - [`Error::ReadMemory`] if the settings couldn't be read.
-    pub fn beatmap_paths(&self, beatmap: &Beatmap) -> Result<BeatmapPaths> {
-        let game = self.game_folder().ok_or(Error::GameFolderNotFound)?;
-        let songs = stable::state::songs_folder(&self.process, &self.addresses)?;
-        Ok(stable::paths::resolve(&self.process, game, &songs, beatmap))
-    }
-
-    /// Length of the loaded song in milliseconds.
-    pub fn audio_length(&self) -> Result<f64> {
-        stable::state::audio_length(&self.process, &self.addresses)
-    }
-
-    /// Live spectrum of the music, in [`SPECTRUM_BANDS`] bands from low to
-    /// high frequencies. Feed it to [`BassDensity`] for tosu's bass density.
-    /// `None` outside [`GameState::Menu`], the only screen that exposes it.
-    pub fn audio_spectrum(&self) -> Result<Option<[f32; SPECTRUM_BANDS]>> {
-        stable::audio::read_spectrum(&self.process, &self.addresses)
-    }
-
-    // --- User ---
-
-    /// Profile of the logged-in user, or `None` before the game creates it.
-    pub fn user(&self) -> Result<Option<User>> {
-        stable::user::read(&self.process, &self.addresses)
-    }
-
-    // --- Play ---
-
-    /// The play in progress, including replays and spectating. `None`
-    /// outside [`GameState::Play`].
-    pub fn gameplay(&self) -> Result<Option<Gameplay>> {
-        stable::gameplay::read(&self.process, &self.addresses)
-    }
-
-    /// Key presses of the play in progress. `None` outside
-    /// [`GameState::Play`], and in taiko and mania, which have no key
-    /// overlay.
-    pub fn key_overlay(&self) -> Result<Option<KeyOverlay>> {
-        stable::gameplay::read_key_overlay(&self.process, &self.addresses)
-    }
-
-    /// Timing errors of the hits so far in the play, in milliseconds
-    /// (negative is early), starting at index `start`.
-    ///
-    /// To read only new errors, pass the number you already have:
-    ///
-    /// ```no_run
-    /// # let reader = osu_memory_reader::OsuReader::attach()?;
-    /// let mut errors = Vec::new();
-    /// if let Some(new) = reader.hit_errors(errors.len())? {
-    ///     errors.extend(new);
-    /// }
-    /// # Ok::<(), osu_memory_reader::Error>(())
-    /// ```
-    ///
-    /// The list starts again with each play or retry. `None` outside
-    /// [`GameState::Play`].
-    pub fn hit_errors(&self, start: usize) -> Result<Option<Vec<i32>>> {
-        stable::gameplay::read_hit_errors(&self.process, &self.addresses, start)
-    }
-
-    /// The leaderboard on the left of the play. `None` outside
-    /// [`GameState::Play`].
-    pub fn leaderboard(&self) -> Result<Option<Leaderboard>> {
-        stable::leaderboard::read(&self.process, &self.addresses)
-    }
-
-    /// The score on the results screen. `None` outside
-    /// [`GameState::ResultScreen`].
-    pub fn result_screen(&self) -> Result<Option<ResultScreen>> {
-        stable::result_screen::read(&self.process, &self.addresses)
-    }
-
-    // --- Settings ---
-
-    /// Game settings and keybinds.
-    ///
-    /// This reads a few hundred values, so poll it every few seconds at
-    /// most, not every frame.
-    pub fn settings(&self) -> Result<Settings> {
-        stable::settings::read(&self.process, &self.addresses)
-    }
-
-    /// osu!mania scroll speed in use. Unlike
-    /// [`ManiaSettings::scroll_speed`], it reflects per-beatmap speeds.
-    ///
-    /// # Errors
-    ///
-    /// [`Error::PatternNotFound`] until the game has played a mania map.
-    pub fn mania_scroll_speed(&self) -> Result<i32> {
-        stable::settings::mania_scroll_speed(&self.process, &self.addresses)
-    }
-
-    // --- Tournament ---
-
-    /// State of the tournament manager client (`osu! -tournament`). `None`
-    /// outside [`GameState::Tourney`].
-    pub fn tourney(&self) -> Result<Option<Tourney>> {
-        stable::tourney::read(&self.process, &self.addresses)
-    }
-
-    /// Messages of the `#multiplayer` channel in the tournament manager.
-    /// `None` outside [`GameState::Tourney`] or if the channel isn't open.
-    /// Returns the whole channel each time.
-    pub fn tourney_chat(&self) -> Result<Option<Vec<ChatMessage>>> {
-        stable::tourney::read_chat(&self.process, &self.addresses)
-    }
-
-    /// The user a tournament spectator client is watching, or `None` if its
-    /// slot is empty.
-    pub fn spectating_user(&self) -> Result<Option<TourneyUser>> {
-        stable::tourney::read_spectating_user(&self.process, &self.addresses)
-    }
-}
-
-impl std::fmt::Debug for OsuReader {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("OsuReader").field("pid", &self.pid).finish_non_exhaustive()
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -441,6 +185,10 @@ mod tests {
     fn reader_is_send_and_sync() {
         fn assert_send_sync<T: Send + Sync>() {}
         assert_send_sync::<OsuReader>();
+        #[cfg(feature = "stable")]
+        assert_send_sync::<StableReader>();
+        #[cfg(feature = "lazer")]
+        assert_send_sync::<LazerReader>();
     }
 
     #[test]

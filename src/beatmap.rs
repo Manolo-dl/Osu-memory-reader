@@ -175,6 +175,7 @@ impl Beatmap {
     /// the object: no `.osu` file name (tosu ignores those too, often all
     /// fields are empty), a checksum that isn't an MD5, or text with NUL
     /// characters.
+    #[cfg(feature = "stable")]
     pub(crate) fn is_consistent(&self) -> bool {
         let filename = self.filename.to_ascii_lowercase().ends_with(".osu");
         let checksum = self.checksum.is_empty()
@@ -195,7 +196,7 @@ impl Beatmap {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "stable"))]
 mod tests {
     use super::*;
 

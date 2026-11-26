@@ -48,6 +48,11 @@ fn main() {
     };
     println!("attached to osu! {} (pid {}) in {:.1?}\n", reader.client(), reader.pid(), start.elapsed());
 
+    #[cfg(feature = "lazer")]
+    if let Some(lazer) = reader.as_lazer() {
+        println!("lazer {} with offsets for {}\n", lazer.version().unwrap_or("?"), lazer.offsets().version());
+    }
+
     show("status", || reader.status());
     show("play_time", || reader.play_time());
     if let Some(mods) = show("menu_mods", || reader.menu_mods()) {

@@ -43,8 +43,14 @@
 //! Each client has a cargo feature, `stable` and `lazer`, both on by default;
 //! turning one off leaves its code out of the build.
 //!
-//! osu! lazer support is in progress: [`LazerReader`] attaches, and its data
-//! methods return [`Error::Unsupported`] until they are implemented.
+//! osu! lazer support is in progress: [`LazerReader`] reads the screen, song
+//! position and length, menu mods, chat, and the beatmap with its files; the
+//! other methods return [`Error::Unsupported`] until they are implemented.
+//!
+//! lazer moves its fields with every release, so it needs the offsets of the
+//! running version ([`LazerOffsets`]): the newest ones are bundled, others are
+//! read from a cache folder or, with the `lazer-download` feature, downloaded
+//! from tosu's servers.
 //!
 //! # What can be read
 //!
@@ -119,9 +125,6 @@
 //!   original mode and key count. Off by default to keep the reader light.
 
 #![warn(missing_docs)]
-// TODO: remove once the lazer reader reads memory; until then a lazer-only
-// build leaves the memory-reading code unused.
-#![cfg_attr(not(feature = "stable"), allow(dead_code))]
 
 #[cfg(not(any(feature = "stable", feature = "lazer")))]
 compile_error!("enable at least one of the `stable` and `lazer` features");
@@ -131,6 +134,7 @@ mod macros;
 mod audio;
 mod beatmap;
 mod client;
+#[cfg(feature = "stable")]
 mod country;
 #[cfg(feature = "difficulty")]
 mod difficulty;
@@ -160,7 +164,7 @@ pub use difficulty::{BeatmapAttributes, Bpm, attributes, attributes_from_path};
 pub use error::{Error, Result};
 pub use gameplay::{Gameplay, Grade, Hits, KeyOverlay, KeyState, unstable_rate};
 #[cfg(feature = "lazer")]
-pub use lazer::LazerReader;
+pub use lazer::{LazerOffsets, LazerReader};
 pub use leaderboard::{Leaderboard, LeaderboardEntry};
 pub use mods::Mods;
 pub use paths::BeatmapPaths;

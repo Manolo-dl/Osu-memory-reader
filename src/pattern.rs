@@ -46,6 +46,12 @@ impl Pattern {
         Self { needle: Finder::new(&needle).into_owned(), needle_at, bytes }
     }
 
+    /// Length in bytes, wildcards included.
+    #[cfg(feature = "lazer")]
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
     /// Where the first match in `haystack` starts.
     pub fn find_in(&self, haystack: &[u8]) -> Option<usize> {
         if self.needle.needle().is_empty() || haystack.len() < self.bytes.len() {

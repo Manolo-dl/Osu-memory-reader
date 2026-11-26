@@ -16,7 +16,10 @@ default = ["stable", "lazer"]
 ## Reads osu! stable.
 stable = []
 ## Reads osu! lazer.
-lazer = []
+lazer = ["dep:serde_json"]
+## Downloads lazer offsets for versions newer than the bundled ones from tosu's
+## servers (tosu.app, then osuck.net), and caches them.
+lazer-download = ["lazer", "dep:ureq"]
 ## Derives `Serialize`/`Deserialize` on the public data types (camelCase fields).
 serde = ["dep:serde"]
 ## Star rating, BPM, original mode and key count from the `.osu` file (pulls in rosu-pp).
@@ -26,6 +29,8 @@ difficulty = ["dep:rosu-pp"]
 memchr = "2.8"
 rosu-pp = { version = "4.0.1", optional = true }
 serde = { version = "1.0.229", features = ["derive"], optional = true }
+serde_json = { version = "1.0.154", optional = true }
+ureq = { version = "3.3", optional = true, default-features = false, features = ["rustls"] }
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Diagnostics_Debug", "Win32_System_Memory", "Win32_System_Threading"] }

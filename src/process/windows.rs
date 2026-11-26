@@ -20,7 +20,7 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Memory::{
-    MEM_COMMIT, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READWRITE, PAGE_GUARD, PAGE_READWRITE, VirtualQueryEx,
+    MEM_COMMIT, MEM_PRIVATE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE_READWRITE, PAGE_GUARD, PAGE_READWRITE, VirtualQueryEx,
 };
 use windows_sys::Win32::System::Threading::{
     GetExitCodeProcess, IsWow64Process, OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_INFORMATION,
@@ -108,16 +108,19 @@ impl Handle {
     }
 
     /// Parent folder of the process executable.
+    #[cfg(feature = "stable")]
     pub fn game_folder(&self) -> Option<PathBuf> {
+        self.executable()?.parent().map(PathBuf::from)
+    }
+
+    pub fn executable(&self) -> Option<PathBuf> {
         let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;
         let ok = unsafe { QueryFullProcessImageNameW(self.0, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len) };
         if ok == 0 {
             return None;
         }
-
-        let exe = PathBuf::from(String::from_utf16_lossy(&buf[..len as usize]));
-        exe.parent().map(PathBuf::from)
+        Some(PathBuf::from(String::from_utf16_lossy(&buf[..len as usize])))
     }
 
     /// Paths in memory are already native paths.
@@ -171,6 +174,7 @@ impl Handle {
                     address: info.BaseAddress as u64,
                     size: info.RegionSize,
                     executable: info.Protect & PAGE_EXECUTE_READWRITE != 0,
+                    private: info.Type == MEM_PRIVATE,
                 });
             }
 

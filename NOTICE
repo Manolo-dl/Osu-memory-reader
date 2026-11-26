@@ -10,8 +10,7 @@ licensed under the GNU Lesser General Public License version 3.
 
 Modifications (October-November 2026):
 - Ported the osu! stable memory reader from TypeScript and C++ to Rust.
-- Removed the HTTP/WebSocket server, overlays, PP calculation and osu!lazer
-  support.
+- Removed the HTTP/WebSocket server, overlays and PP calculation.
 - Exposed the result as a Rust library crate with its own public API, where
   each piece of game data is read on demand by its own method.
 - Memory signatures are resolved lazily: only the ones needed for the
@@ -23,9 +22,26 @@ Modifications (October-November 2026):
 - Added translation of Windows paths through Wine drive mappings on Linux.
 - Memory signatures are searched for by their longest run of fixed bytes
   (with memchr), then checked in full where it appears.
+- Ported the osu!lazer memory reader. The caller chooses which clients to
+  read. Lazer offsets are resolved once into plain fields; objects are copied
+  in one read instead of field by field; the selected beatmap is cached by
+  checksum; a mod category whose size doesn't match is left out instead of
+  mapped out of place.
 
 Origin of each file:
-  src/stable.rs           packages/tosu/src/memory/stable.ts
+  src/stable/mod.rs       packages/tosu/src/memory/stable.ts
+  src/stable/*.rs         packages/tosu/src/memory/stable.ts, and as listed
+                          in the header of each file
+  src/lazer/offsets.rs    packages/tosu/src/memory/lazer.ts,
+                          packages/tosu/src/instances/lazerInstance.ts
+  src/lazer/offsets.json  packages/tosu/src/assets/offsets.json (unmodified,
+                          from tosu commit 4d3ddb8, lazer 2026.1117.0)
+  src/lazer/game.rs       packages/tosu/src/memory/lazer.ts
+  src/lazer/state.rs      packages/tosu/src/memory/lazer.ts
+  src/lazer/beatmap.rs    packages/tosu/src/memory/lazer.ts
+  src/lazer/mods.rs       packages/tosu/src/memory/lazer.ts,
+                          packages/tosu/src/utils/osuMods.ts,
+                          packages/tosu/src/utils/osuMods.types.ts
   src/beatmap.rs          packages/common/enums/osu.ts,
                           packages/tosu/src/memory/stable.ts
   src/state.rs            packages/common/enums/osu.ts,
@@ -54,10 +70,12 @@ Origin of each file:
   src/process/mod.rs      packages/tsprocess/lib/memory/memory.h,
                           packages/tsprocess/lib/functions.cc,
                           packages/tsprocess/src/process.ts
+  src/process/dotnet.rs   packages/tsprocess/src/process.ts
   src/process/linux.rs    packages/tsprocess/lib/memory/memory_linux.cc,
                           packages/tsprocess/src/process.ts
   src/process/windows.rs  packages/tsprocess/lib/memory/memory_windows.cc
-  src/lib.rs, src/error.rs, src/difficulty.rs, src/macros.rs,
+  src/lib.rs, src/error.rs, src/difficulty.rs, src/macros.rs, src/client.rs,
+  src/reader.rs, src/lazer/mod.rs, src/lazer/reader.rs, src/stable/reader.rs,
   examples/watch.rs, examples/dump.rs:
                           new in this project.
 

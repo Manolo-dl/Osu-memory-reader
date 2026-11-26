@@ -91,6 +91,7 @@ impl Handle {
         fs::metadata(format!("/proc/{}", self.pid)).is_ok()
     }
 
+    #[cfg(feature = "stable")]
     /// Wine starts osu! from its own folder, so the cwd is usually it. Otherwise
     /// falls back to the path saved by osu-winello.
     pub fn game_folder(&self) -> Option<PathBuf> {
@@ -111,6 +112,11 @@ impl Handle {
         }
 
         cwd
+    }
+
+    #[cfg(feature = "lazer")]
+    pub fn executable(&self) -> Option<PathBuf> {
+        fs::read_link(format!("/proc/{}/exe", self.pid)).ok()
     }
 
     /// Translates `X:\...` through `<WINEPREFIX>/dosdevices/x:` and turns
@@ -167,12 +173,16 @@ impl Handle {
                 if !perms.starts_with("rw") {
                     return None;
                 }
+                // offset, device, inode, then the path (empty for anonymous memory).
+                let path = parts.nth(3).unwrap_or("");
 
                 let (start, end) = range.split_once('-')?;
                 let start = u64::from_str_radix(start, 16).ok()?;
                 let end = u64::from_str_radix(end, 16).ok()?;
                 let executable = perms.as_bytes().get(2) == Some(&b'x');
-                Some(Region { address: start, size: (end - start) as usize, executable })
+                // Device mappings (GPU memory, for example) are private too, but not the process's own.
+                let private = perms.as_bytes().get(3) == Some(&b'p') && !path.starts_with("/dev/");
+                Some(Region { address: start, size: (end - start) as usize, executable, private })
             })
             .collect()
     }

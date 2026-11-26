@@ -65,6 +65,22 @@ pub enum Error {
     /// or the `OSU_PATH` environment variable.
     GameFolderNotFound,
 
+    /// There are no lazer offsets for the running version: it is newer than
+    /// the ones bundled and none were found in the cache folder or (with the
+    /// `lazer-download` feature) on tosu's servers. tosu publishes them
+    /// shortly after each lazer release; retry later, or load them yourself
+    /// with [`LazerOffsets::from_json`](crate::LazerOffsets::from_json).
+    OffsetsUnavailable {
+        /// The running lazer version.
+        version: String,
+    },
+
+    /// A lazer offsets file couldn't be used.
+    InvalidOffsets {
+        /// What is wrong with it.
+        reason: String,
+    },
+
     /// The data can't be read from this client: it doesn't exist there (for
     /// example, tournament data in lazer), this crate doesn't read it from
     /// that client yet, or the client's cargo feature is off.
@@ -96,6 +112,8 @@ impl fmt::Display for Error {
                 write!(f, "could not read {size} bytes at {address:#x}: {source}")
             }
             Self::Inconsistent { what } => write!(f, "the {what} changed in memory while it was being read"),
+            Self::OffsetsUnavailable { version } => write!(f, "no lazer offsets for version {version} yet"),
+            Self::InvalidOffsets { reason } => write!(f, "invalid lazer offsets: {reason}"),
             Self::Unsupported { client, what } => write!(f, "`{what}` can't be read from osu! {client}"),
             Self::GameFolderNotFound => write!(f, "could not determine the osu! installation folder"),
             Self::Parse { path, source } => write!(f, "could not parse {}: {source}", path.display()),
